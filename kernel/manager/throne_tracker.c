@@ -1,7 +1,9 @@
 #include "ksu.h"
+#include "selinux/selinux.h"
 #include "linux/cred.h"
 #include "linux/namei.h"
 #include "util.h"
+#include <linux/atomic.h>
 #include <linux/err.h>
 #include <linux/fs.h>
 #include <linux/list.h>
@@ -279,6 +281,26 @@ static bool is_uid_exist(uid_t uid, char *package, void *data)
 
 void track_throne(bool prune_only)
 {
+	/* CLEANFIX-PI: one-shot late apply. On PI the second-stage trigger
+	 * never fires, so the live policy patch is installed here instead:
+	 * every track_throne caller in built-in mode runs post-boot
+	 * (LSM rename hook is boot_completed-gated, pkg observer defers
+	 * to task-work, boot_completed calls it directly), i.e. after
+	 * the final policy is loaded. Exactly one apply per boot:
+	 * the cmpxchg winner applies; second-stage applies (if they ever
+	 * fire) mark the flag via apply_kernelsu_rules_fn, so this is a
+	 * no-op on ROMs where the normal trigger works. Placed before
+	 * the mutex so no lock nesting is introduced. */
+	bool applied_here = false;
+	if (atomic_cmpxchg(&ksu_rules_applied, 0, 1) == 0) {
+		apply_kernelsu_rules();
+		applied_here = true;
+	}
+	/* If this call installed the rules, resolve fully even when the
+	 * caller asked for prune-only (e.g. boot_completed): otherwise
+	 * the first post-boot call would install rules but never crown. */
+	if (applied_here)
+		prune_only = false;
 	mutex_lock(&throne_tracker_mutex);
 	const struct cred *old_cred = override_creds(ksu_cred);
 	struct file *fp = filp_open(SYSTEM_PACKAGES_LIST_PATH, O_RDONLY, 0);
