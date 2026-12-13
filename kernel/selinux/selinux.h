@@ -1,6 +1,7 @@
 #ifndef __KSU_H_SELINUX
 #define __KSU_H_SELINUX
 
+#include <linux/atomic.h>
 #include <linux/types.h>
 #include <linux/version.h>
 #include <linux/cred.h>
@@ -58,6 +59,9 @@ bool is_zygote(const struct cred* cred);
 bool is_init(const struct cred* cred);
 
 void apply_kernelsu_rules();
+
+/* CLEANFIX-PI: 1 once apply_kernelsu_rules() has installed the live patch. */
+extern atomic_t ksu_rules_applied;
 
 int handle_sepolicy(void __user *user_data, u64 data_len);
 

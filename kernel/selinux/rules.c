@@ -13,6 +13,7 @@
 #else
 #include <linux/sched.h>
 #endif
+#include <linux/atomic.h>
 #include <linux/stop_machine.h>
 
 #include "uapi/selinux.h"
@@ -31,6 +32,11 @@
 #define ALL NULL
 
 static DEFINE_MUTEX(ksu_rules);
+
+/* CLEANFIX-PI: 1 once the live policy patch has been installed this boot.
+ * Shared by every apply path (second-stage task-work, late-load init, and
+ * the track_throne one-shot) so the patch is never installed twice. */
+atomic_t ksu_rules_applied = ATOMIC_INIT(0);
 
 static struct policydb *get_policydb(void)
 {
@@ -129,6 +135,9 @@ static int apply_kernelsu_rules_fn(void *ptr)
     ksu_allow(db, "kernel", "adb_data_file", "dir", ALL);
     ksu_allow(db, "kernel", "adb_data_file", "file", ALL);
     // we need to search /data/app
+    /* CLEANFIX-PI: check_v2_signature reads APK bytes via kernel_read;
+     * upstream grants only "open", which is not enough for a read. */
+    ksu_allow(db, "kernel", "apk_data_file", "file", "read");
     ksu_allow(db, "kernel", "apk_data_file", "file", "open");
     ksu_allow(db, "kernel", "apk_data_file", "dir", "open");
     ksu_allow(db, "kernel", "apk_data_file", "dir", "read");
@@ -204,6 +213,7 @@ static int apply_kernelsu_rules_fn(void *ptr)
     ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "getpgid");
     ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "sigkill");
 
+	atomic_set(&ksu_rules_applied, 1);
     return 0;
 }
 

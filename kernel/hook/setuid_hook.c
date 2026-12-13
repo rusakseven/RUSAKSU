@@ -24,13 +24,42 @@
 #include "supercall/supercall.h"
 #include "hook/hook_manager.h"
 #include "feature/kernel_umount.h"
+#include <linux/atomic.h>
+#include <linux/workqueue.h>
+#include "selinux/selinux.h"
+#ifdef CONFIG_KSU_SUSFS
+extern struct work_struct susfs_extra_works;
+#endif
 #include "compat/kernel_compat.h"
+
+/* CLEANFIX-V3: early sepolicy apply, #43 timing. The work runs in
+ * workqueue context (proven safe for apply by reapply #43) and
+ * claims the same atomic flag as the track_throne-top backstop,
+ * so exactly one apply happens per boot. Apply-only: UID
+ * resolution still runs later via the normal track_throne
+ * callers. */
+static void ksu_early_apply_work_fn(struct work_struct *work)
+{
+    if (atomic_cmpxchg(&ksu_rules_applied, 0, 1) == 0)
+        apply_kernelsu_rules();
+}
+static DECLARE_WORK(ksu_early_apply_work, ksu_early_apply_work_fn);
 
 int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)
 {
     // we rely on the fact that zygote always call setresuid(3) with same uids
 
     pr_info("handle_setresuid from %d to %d\n", old_uid, new_uid);
+
+    /* CLEANFIX-V3: schedule the early apply while the flag is
+     * unset. First setresuids happen post-policy-final by boot
+     * order (policy loads in first-stage init; service/zygote
+     * setresuids run in second-stage or later), so this lands
+     * before boot-time module mounts (the #44 gap). Redundant
+     * schedules are harmless: schedule_work() drops an
+     * already-queued work, and the flag claim is atomic. */
+    if (atomic_read(&ksu_rules_applied) == 0)
+        schedule_work(&ksu_early_apply_work);
 
     if (unlikely(is_uid_manager(new_uid))) {
 
@@ -71,6 +100,11 @@ int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)
 
     // Handle kernel umount
     ksu_handle_umount(old_uid, new_uid);
+
+#ifdef CONFIG_KSU_SUSFS
+    // defer extra susfs works after umount, see fs/susfs.c
+    schedule_work(&susfs_extra_works);
+#endif
 
     return 0;
 }
