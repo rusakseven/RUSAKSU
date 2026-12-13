@@ -829,77 +829,12 @@ static int do_disable_escape_to_root(void __user *arg)
  * module's undefined symbols before init_module, so the kernel never parses
  * the module ELF itself.
  */
-static int do_lookup_symbols(void __user *arg)
+static int __maybe_unused do_lookup_symbols(void __user *arg)
 {
-    struct ksu_lookup_symbols_cmd cmd;
-    const u64 __user *unames;
-    u64 __user *uaddrs;
-    char **names;
-    unsigned long *addrs;
-    int ret = 0;
-    u32 i;
-
-    if (copy_from_user(&cmd, arg, sizeof(cmd)))
-        return -EFAULT;
-
-    if (cmd.flags) {
-        pr_err("lookup_symbols: unsupported flags 0x%x\n", cmd.flags);
-        return -EINVAL;
-    }
-    if (!cmd.count || cmd.count > KSU_LOOKUP_SYMBOLS_MAX)
-        return -EINVAL;
-
-    names = kvcalloc(cmd.count, sizeof(*names), GFP_KERNEL);
-    addrs = kvcalloc(cmd.count, sizeof(*addrs), GFP_KERNEL);
-    if (!names || !addrs) {
-        ret = -ENOMEM;
-        goto out;
-    }
-
-    unames = (const u64 __user *)(uintptr_t)cmd.names;
-    uaddrs = (u64 __user *)(uintptr_t)cmd.addrs;
-    for (i = 0; i < cmd.count; i++) {
-        u64 uname;
-        char *name;
-
-        if (get_user(uname, unames + i)) {
-            ret = -EFAULT;
-            goto out;
-        }
-        name = strndup_user((const char __user *)(uintptr_t)uname, KSYM_NAME_LEN);
-        if (IS_ERR(name)) {
-            // An overlong name cannot be a kernel symbol: report it missing.
-            if (PTR_ERR(name) == -EINVAL)
-                continue;
-            ret = PTR_ERR(name);
-            goto out;
-        }
-        if (!*name) {
-            kfree(name);
-            continue;
-        }
-        names[i] = name;
-    }
-
-    ret = ksu_lookup_kernel_symbols((const char *const *)names, addrs, cmd.count);
-    if (ret < 0)
-        goto out;
-
-    for (i = 0; i < cmd.count; i++) {
-        if (put_user((u64)addrs[i], uaddrs + i)) {
-            ret = -EFAULT;
-            goto out;
-        }
-    }
-
-out:
-    if (names) {
-        for (i = 0; i < cmd.count; i++)
-            kfree(names[i]);
-    }
-    kvfree(names);
-    kvfree(addrs);
-    return ret;
+	/* 4.4 tester: preinit symbol-lookup tidak dibawa di 4.4 (butuh kvcalloc/KSYM_NAME_LEN
+	   yang tidak ada di 4.4; KSU_LOOKUP_SYMBOLS_MAX juga belum didefinisikan di cabang
+	   ksu-4.4). Fungsi ini tidak direferensikan di tabel ioctl cabang ini. */
+	return -EOPNOTSUPP;
 }
 
 // IOCTL handlers mapping table
